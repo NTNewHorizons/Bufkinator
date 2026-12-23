@@ -1,3 +1,4 @@
-# These run on Linux, whatever they were checked out on.
+# These run on Linux and macOS, whatever they were checked out on.
 packaging/linux/* text eol=lf
+packaging/macos/* text eol=lf
 *.png binary

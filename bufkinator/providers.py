@@ -23,6 +23,7 @@ MINECRAFT = "1.7.10"
 USER_AGENT = "packwiz-mod-manager/1.0"
 MODRINTH = "https://api.modrinth.com/v2"
 CURSEFORGE = "https://api.curse.tools/v1/cf"  # keyless CurseForge API proxy
+CFWIDGET = "https://api.cfwidget.com/minecraft/mc-mods"  # also knows abandoned mods
 GITHUB = "https://api.github.com"
 RANK = {"release": 0, "beta": 1, "alpha": 2}
 CF_CHANNEL = {1: "release", 2: "beta", 3: "alpha"}
@@ -91,7 +92,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class Api:
-    def __init__(self):
+    def __init__(self, attempts=4, timeout=60):
+        self.attempts, self.timeout = attempts, timeout
         self._token = None
         self._token_known = False
         self._lock = threading.Lock()
@@ -114,11 +116,11 @@ class Api:
             if self.token:
                 headers["Authorization"] = f"Bearer {self.token}"
         error = None
-        for attempt in range(4):
+        for attempt in range(self.attempts):
             if attempt:
                 time.sleep(2 ** (attempt - 1))
             try:
-                with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as response:
+                with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=self.timeout) as response:
                     return json.load(response)
             except urllib.error.HTTPError as caught:
                 if caught.code == 404:
@@ -468,9 +470,16 @@ def get_project(api, kind, ref):
     if ref.isdigit():
         return _curseforge_project(api.get(f"{CURSEFORGE}/mods/{ref}")["data"])
     found = api.get(f"{CURSEFORGE}/mods/search", gameId=432, classId=6, slug=ref)["data"]
-    if not found:
-        raise NotFound(f"No CurseForge mod called {ref}")
-    return _curseforge_project(found[0])
+    if found:
+        return _curseforge_project(found[0])
+    # CurseForge leaves abandoned mods out of its search, but still serves them by id.
+    try:
+        id = api.get(f"{CFWIDGET}/{urllib.parse.quote(ref)}").get("id")
+    except NotFound:
+        raise NotFound(f"No CurseForge mod called {ref}") from None
+    if not id:
+        raise ProviderError(f"{ref} is still being looked up. Try again in a minute.")
+    return _curseforge_project(api.get(f"{CURSEFORGE}/mods/{id}")["data"])
 
 
 def parse_link(text):
@@ -494,6 +503,8 @@ def parse_link(text):
         rest = parts[parts.index("mc-mods") + 1:]
         picked = len(rest) >= 3 and rest[1] in ("files", "download") and rest[2].isdigit()
         return "curseforge", rest[0], rest[2] if picked else None, None
+    if host == "curseforge.com" and len(parts) == 2 and parts[0] == "projects" and parts[1].isdigit():
+        return "curseforge", parts[1], None, None
     return None
 
 
@@ -513,7 +524,12 @@ def search(api, text, log=lambda message: None):
             f"{CURSEFORGE}/mods/search", gameId=432, classId=6, gameVersion=MINECRAFT,
             searchFilter=text, sortField=2, sortOrder="desc", pageSize=10,
         )
-        return map(_curseforge_project, found["data"])
+        if found["data"]:
+            return map(_curseforge_project, found["data"])
+        try:
+            return [get_project(api, "curseforge", slugify(text))]  # abandoned mods
+        except NotFound:
+            return []
 
     projects = []
     for name, provider in (("GitHub", github), ("Modrinth", modrinth), ("CurseForge", curseforge)):

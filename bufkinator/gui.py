@@ -2,6 +2,8 @@
 from pathlib import Path
 import os
 import queue
+import subprocess
+import sys
 import threading
 import time
 import tkinter as tk
@@ -9,13 +11,24 @@ from tkinter import filedialog, font, messagebox, simpledialog, ttk
 import traceback
 import webbrowser
 
-from . import ops, providers
-from .cli import save_pack
+from . import __version__, config, ops, providers, selfupdate
 from .pack import CHANGELOG, Pack, PackError
 from .providers import ProviderError
+from .selfupdate import UpdateError
 
 TITLE = "Bufkinator"
 FILTERS = ("All mods", "Updates", "Held", "Client only", "Needs attention")
+
+
+def apply_style(window):
+    """Set the theme up. Returns the display scaling, 1.0 at 100%."""
+    line = font.nametofont("TkDefaultFont", window).metrics("linespace")
+    style = ttk.Style(window)
+    if window.tk.call("tk", "windowingsystem") == "x11":
+        style.theme_use("clam")  # Linux has no system theme for Tk, and its default one looks dated
+        style.configure("TButton", padding=2)  # its buttons are tall enough to push others off small screens
+    style.configure("Treeview", rowheight=line + 5)
+    return line / 15
 
 
 def make_tree(parent, columns, height=10, selectmode="browse"):
@@ -65,8 +78,14 @@ def set_text(widget, value):
     widget.configure(state="disabled")
 
 
+def cancel_timers(window):
+    """Tk complains on the terminal about timers that outlive their window."""
+    for timer in window.tk.splitlist(window.tk.call("after", "info")):
+        window.tk.call("after", "cancel", timer)
+
+
 class App(tk.Tk):
-    def __init__(self, folder=None):
+    def __init__(self, folder=None, release=None, messages=()):
         super().__init__(className=TITLE)
         self.title(TITLE)
         self.api = providers.Api()
@@ -75,26 +94,28 @@ class App(tk.Tk):
         self.busy = False
         self.cancel_event = threading.Event()
         self.events = queue.Queue()
+        self.release = None  # a newer Bufkinator, if there is one
+        self.restart = False  # it was installed: start it after this window closed
         self._style()
         self._build()
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.after(50, self._poll)
+        for message in messages:
+            self.log(message)
+        self.found_release(release)
         if folder:
             self.open_pack(folder)
         else:
             self.after(100, self.browse)
         self._update_buttons()
+        if not selfupdate.can_install():
+            self._look_for_new_version()
+        self.after(5000, selfupdate.clean_up)  # by then the version that was updated has quit
 
     # ------------------------------------------------------------ layout
 
     def _style(self):
-        line = font.nametofont("TkDefaultFont").metrics("linespace")
-        style = ttk.Style(self)
-        if self.tk.call("tk", "windowingsystem") == "x11":
-            style.theme_use("clam")  # Linux has no system theme for Tk, and its default one looks dated
-            style.configure("TButton", padding=2)  # its buttons are tall enough to push others off small screens
-        style.configure("Treeview", rowheight=line + 5)
-        self.unit = line / 15  # 1.0 at 100% display scaling
+        self.unit = apply_style(self)
         width, height = min(self.px(1080), self.winfo_screenwidth()), min(self.px(680), self.winfo_screenheight() - self.px(80))
         self.geometry(f"{width}x{height}")
         self.minsize(self.px(760), self.px(480))
@@ -110,6 +131,8 @@ class App(tk.Tk):
         ttk.Entry(top, textvariable=self.folder, state="readonly").pack(side="left", fill="x", expand=True, padx=6)
         self.browse_button = ttk.Button(top, text="Browse...", command=self.browse)
         self.browse_button.pack(side="left")
+        self.about_button = ttk.Button(top, text="About...", command=lambda: AboutDialog(self))
+        self.about_button.pack(side="left", padx=(6, 0))
 
         bar = ttk.Frame(self, padding=(8, 0, 8, 4))
         bar.pack(fill="x")
@@ -173,9 +196,14 @@ class App(tk.Tk):
         self.tree.bind("<Double-1>", self._double_click)
         self.tree.bind("<Return>", lambda _: self.buttons["Change version..."].invoke())
         self.tree.bind("<Delete>", lambda _: self.buttons["Remove..."].invoke())
-        self.tree.bind("<Control-a>", lambda _: self.tree.selection_set(self.tree.get_children()))
+        mac = sys.platform == "darwin"
+        if mac:  # its Delete key is called BackSpace, and older Tk calls its right button the second
+            self.tree.bind("<BackSpace>", lambda _: self.buttons["Remove..."].invoke())
+            self.tree.bind("<Button-2>", self._popup)
+        control = "Command" if mac else "Control"
+        self.tree.bind(f"<{control}-a>", lambda _: self.tree.selection_set(self.tree.get_children()))
         self.tree.bind("<Button-3>", self._popup)
-        self.bind("<Control-f>", lambda _: self.filter_entry.focus_set())
+        self.bind(f"<{control}-f>", lambda _: self.filter_entry.focus_set())
         self.bind("<F5>", lambda _: self.buttons["Reload"].invoke())
         self.bind("<FocusIn>", self._focused)
 
@@ -222,6 +250,10 @@ class App(tk.Tk):
                 self.after(0, value)
         self.after(50, self._poll)
 
+    def destroy(self):
+        cancel_timers(self)
+        super().destroy()
+
     def report_callback_exception(self, kind, error, trace):
         """Tk prints these to a console the user may not have."""
         traceback.print_exception(kind, error, trace)
@@ -259,7 +291,7 @@ class App(tk.Tk):
                 result = work()
             except ops.Cancelled:
                 self.events.put(("call", lambda: finish(lambda _: self.log(f"{label}: cancelled"), None)))
-            except (PackError, ProviderError, OSError) as error:
+            except (PackError, ProviderError, UpdateError, OSError) as error:
                 self.events.put(("call", lambda error=error: finish(show_error, error)))
             except Exception as error:  # a bug: show it instead of hanging the window
                 traceback.print_exc()
@@ -285,6 +317,23 @@ class App(tk.Tk):
             messagebox.showerror(TITLE, str(error), parent=self)
 
         self.run(label, work, finished, failed)
+
+    def _look_for_new_version(self):
+        """For copies that cannot update themselves: only tell that there is a new version."""
+        def work():
+            try:
+                release = selfupdate.latest(self.api)
+            except (ProviderError, KeyError, TypeError):
+                return  # no network is no reason to bother anyone
+            if release:
+                self.log(f"Bufkinator {release.label} is available. {selfupdate.how_to_update()}")
+                self.events.put(("call", lambda: self.found_release(release)))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def found_release(self, release):
+        self.release = release
+        self.about_button.configure(text="Update..." if release else "About...")
 
     def close(self):
         if self.busy and not messagebox.askyesno(TITLE, "Something is still running. Quit anyway?", default="no"):
@@ -312,7 +361,7 @@ class App(tk.Tk):
         self.title(f"{info.get('name', 'Modpack')} {info.get('version', '')} - {TITLE}")
         self.log(f"Opened {self.pack_data.root}")
         try:
-            save_pack(self.pack_data.root)
+            config.save(pack=str(self.pack_data.root))
         except OSError as error:
             self.log(f"! Could not remember the folder: {error}")
         self.fill()
@@ -535,7 +584,10 @@ class App(tk.Tk):
     def open_changelog(self):
         path = self.pack_data.file(CHANGELOG)
         if path.is_file():
-            webbrowser.open(path.as_uri()) if os.name != "nt" else os.startfile(path)
+            if os.name == "nt":
+                os.startfile(path)
+            else:
+                subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(path)])
         else:
             messagebox.showinfo(TITLE, f"{CHANGELOG} is written after the first update.", parent=self)
 
@@ -601,6 +653,71 @@ class Dialog(tk.Toplevel):
             messagebox.showerror(TITLE, str(error), parent=self)
 
         self.app.run(label, work, alive(done), alive(failed or show_error))
+
+
+class AboutDialog(Dialog):
+    """This version of Bufkinator, and updating it."""
+
+    def __init__(self, app):
+        super().__init__(app, "About Bufkinator")
+        ttk.Label(self.body, text=f"Bufkinator {__version__}").pack(anchor="w")
+        self.status = ttk.Label(self.body, wraplength=app.px(400), justify="left")
+        self.status.pack(anchor="w", pady=(4, 10))
+        self.automatic = tk.BooleanVar(value=config.load().get("auto_update") is True and selfupdate.can_install())
+        ttk.Checkbutton(
+            self.body, text="Install updates automatically when Bufkinator starts", variable=self.automatic,
+            command=self.save, state="normal" if selfupdate.can_install() else "disabled",
+        ).pack(anchor="w")
+        row = ttk.Frame(self.body)
+        row.pack(side="bottom", fill="x", pady=(10, 0))
+        ttk.Button(row, text="Close", command=self.destroy).pack(side="right")
+        ttk.Button(row, text="Web page", command=lambda: webbrowser.open(selfupdate.PAGE)).pack(side="right", padx=6)
+        self.button = ttk.Button(row)
+        self.button.pack(side="right")
+        self.refresh()
+        self.show(440, 160)
+
+    def refresh(self, checked=False):
+        release = self.app.release
+        text, button, command = "", "Check for updates", self.check
+        if release:
+            text = f"Version {release.label} is available."
+            if selfupdate.can_install():
+                button, command = "Update and restart", self.install
+            else:
+                text += " " + selfupdate.how_to_update()
+        elif checked:
+            text = "This is the newest version."
+        self.status.configure(text=text)
+        self.button.configure(text=button, command=command, state="disabled" if self.app.busy else "normal")
+
+    def save(self):
+        config.save(auto_update=self.automatic.get())
+
+    def start(self, text, label, work, done):
+        def failed(error):
+            self.refresh()
+            messagebox.showerror(TITLE, str(error), parent=self)
+
+        self.status.configure(text=text)
+        self.button.configure(state="disabled")
+        self.run(label, work, done, failed)
+
+    def check(self):
+        def done(release):
+            self.app.found_release(release)
+            self.refresh(checked=True)
+
+        self.start("Checking...", "Checking for a new Bufkinator", lambda: selfupdate.latest(self.app.api), done)
+
+    def install(self):
+        app, release = self.app, self.app.release
+
+        def done(_):
+            app.restart = True
+            app.destroy()
+
+        self.start(f"Installing {release.label}...", "Updating Bufkinator", lambda: selfupdate.install(app.api, release), done)
 
 
 class ListDialog(Dialog):
@@ -948,6 +1065,125 @@ class AddDialog(Dialog):
             checked([])
 
 
+class StartWindow(tk.Tk):
+    """Shown before the main window: looks for a new Bufkinator and installs it.
+
+    Asks first, unless automatic updates are on. Sets .restart if the new
+    version has to be started, else .release and .messages for the main window.
+    """
+
+    PATIENCE = 6000  # ms to wait for GitHub before going on without it
+
+    def __init__(self):
+        super().__init__(className=TITLE)
+        self.withdraw()
+        self.title(TITLE)
+        self.resizable(False, False)
+        self.restart, self.release, self.messages = False, None, []
+        self.installing, self.question = False, None
+        self.results = queue.Queue()
+        self.unit = apply_style(self)
+        self.body = ttk.Frame(self, padding=round(14 * self.unit))
+        self.body.pack(fill="both", expand=True)
+        self.text = ttk.Label(self.body, text="Checking for updates...", width=52)
+        self.text.pack(anchor="w")
+        self.protocol("WM_DELETE_WINDOW", self.skip)
+        self.after(700, self.appear)  # usually it is done before that
+        self.patience = self.after(self.PATIENCE, self.destroy)
+        self.start(lambda: selfupdate.latest(providers.Api(attempts=1, timeout=5)), self.checked)
+        self.after(50, self.poll)
+
+    def destroy(self):
+        cancel_timers(self)
+        super().destroy()
+
+    def appear(self):
+        self.update_idletasks()
+        x = (self.winfo_screenwidth() - self.winfo_reqwidth()) // 2
+        y = (self.winfo_screenheight() - self.winfo_reqheight()) // 3
+        self.geometry(f"+{x}+{y}")
+        self.deiconify()
+
+    def start(self, work, done):
+        def thread():
+            try:
+                self.results.put((done, work(), None))
+            except Exception as error:  # whatever it is, Bufkinator still has to open
+                self.results.put((done, None, error))
+
+        threading.Thread(target=thread, daemon=True).start()
+
+    def poll(self):
+        try:
+            done, result, error = self.results.get_nowait()
+        except queue.Empty:
+            pass
+        else:
+            done(result, error)
+        if not self.closed():
+            self.after(50, self.poll)
+
+    def closed(self):
+        try:
+            return not self.winfo_exists()
+        except tk.TclError:
+            return True
+
+    def skip(self):
+        if not self.installing:
+            self.destroy()
+
+    def checked(self, release, error):
+        if error or not release:
+            self.destroy()
+            return
+        self.after_cancel(self.patience)
+        self.release = release
+        if config.load().get("auto_update") is True:
+            self.install()
+        else:
+            self.ask()
+
+    def ask(self):
+        self.text.configure(text=f"Bufkinator {self.release.label} is available. You have {__version__}.")
+        automatic = tk.BooleanVar(self)
+        self.question = ttk.Frame(self.body)
+        self.question.pack(fill="x")
+        ttk.Checkbutton(self.question, text="Install updates automatically from now on", variable=automatic).pack(anchor="w", pady=10)
+        ttk.Button(self.question, text="Not now", command=self.skip).pack(side="right")
+
+        def update():
+            if automatic.get():
+                config.save(auto_update=True)
+            self.install()
+
+        button = ttk.Button(self.question, text="Update", command=update)
+        button.pack(side="right", padx=6)
+        self.bind("<Return>", lambda _: button.invoke())
+        self.bind("<Escape>", lambda _: self.skip())
+        self.appear()
+        button.focus_force()
+
+    def install(self):
+        self.installing = True
+        self.unbind("<Return>")
+        if self.question:
+            self.question.destroy()
+        self.text.configure(text=f"Installing Bufkinator {self.release.label}...")
+        bar = ttk.Progressbar(self.body, mode="indeterminate")
+        bar.pack(fill="x", pady=(10, 0))
+        bar.start(15)
+        self.appear()
+        self.start(lambda: selfupdate.install(providers.Api(), self.release), self.installed)
+
+    def installed(self, _, error):
+        if error:
+            self.messages.append(f"! Found Bufkinator {self.release.label}, but could not install it: {error}")
+        else:
+            self.restart = True
+        self.destroy()
+
+
 def run(folder=None):
     if os.name == "nt":
         try:
@@ -955,5 +1191,22 @@ def run(folder=None):
             ctypes.windll.shcore.SetProcessDpiAwareness(1)  # sharp text on scaled displays
         except (AttributeError, OSError):
             pass
-    App(folder).mainloop()
+    release, messages = None, []
+    if previous := selfupdate.updated_from():
+        # Do not look again: should an update not take, this would go round in circles.
+        if previous == __version__:
+            messages.append("! Bufkinator was updated, but still starts as the old version")
+        else:
+            messages.append(f"Found and installed Bufkinator {__version__} (was {previous})")
+    elif selfupdate.can_install():
+        window = StartWindow()
+        window.mainloop()
+        if window.restart:
+            selfupdate.relaunch()
+            return 0
+        release, messages = window.release, window.messages
+    app = App(folder, release, messages)
+    app.mainloop()
+    if app.restart:
+        selfupdate.relaunch()
     return 0

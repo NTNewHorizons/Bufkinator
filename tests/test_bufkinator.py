@@ -75,7 +75,23 @@ class Versions(unittest.TestCase):
         self.assertEqual(
             parse_link("https://www.curseforge.com/minecraft/mc-mods/chisel/files/12"), ("curseforge", "chisel", "12", None)
         )
+        self.assertEqual(parse_link("https://www.curseforge.com/projects/238123"), ("curseforge", "238123", None, None))
         self.assertIsNone(parse_link("chisel"))
+
+    def test_abandoned_curseforge_mod(self):
+        class Api:
+            def get(self, url, **params):
+                if url.endswith("/mods/search"):
+                    return {"data": []}
+                if url == f"{providers.CFWIDGET}/old-mod":
+                    return {"id": 5}
+                if url == f"{providers.CURSEFORGE}/mods/5":
+                    return {"data": {"id": 5, "name": "Old Mod", "slug": "old-mod"}}
+                raise providers.NotFound(url)
+
+        self.assertEqual(providers.get_project(Api(), "curseforge", "old-mod").ref, "5")
+        with self.assertRaisesRegex(providers.NotFound, "No CurseForge mod called nope"):
+            providers.get_project(Api(), "curseforge", "nope")
 
     def test_notes(self):
         body = "## What's Changed\n* Fix it by @me in https://github.com/a/b/pull/7\n* Bump deps by @x[bot] in https://github.com/a/b/pull/8\n"

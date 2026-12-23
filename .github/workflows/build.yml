@@ -13,7 +13,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest, macos-latest]
         python: ["3.11", "3.13"] # the oldest supported one, and the one in the packages
     steps:
       - uses: actions/checkout@v7
@@ -122,4 +122,34 @@ jobs:
         with:
           name: Bufkinator-linux
           path: dist/*
+          if-no-files-found: error
+
+  macos:
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Read the version
+        run: echo "VERSION=$(python -c 'import bufkinator; print(bufkinator.__version__)')" >> "$GITHUB_ENV"
+
+      - name: Install PyInstaller
+        run: python -m pip install pyinstaller==6.22.3 pillow # pillow converts the icon
+
+      - name: Build the app
+        run: python -m PyInstaller packaging/bufkinator.spec
+
+      - name: Pack it as .dmg
+        run: bash packaging/macos/build.sh
+
+      - name: Try the app from the .dmg
+        run: bash packaging/macos/try.sh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Bufkinator-macos
+          path: dist/*.dmg
           if-no-files-found: error

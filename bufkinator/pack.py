@@ -25,6 +25,7 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import subprocess
+import sys
 import tomllib
 import zipfile
 
@@ -715,7 +716,8 @@ class Pack:
 
     def refresh(self):
         """Run a full `packwiz refresh`."""
-        names = ("packwiz.exe",) if os.name == "nt" else ("packwiz",)
+        # The pack may carry packwiz for Windows and for Linux, but not for macOS.
+        names = {"win32": ("packwiz.exe",), "linux": ("packwiz",)}.get(sys.platform, ())
         local = [str(self.file(name)) for name in names if self.file(name).is_file()]
         binary = os.environ.get("PACKWIZ_BIN") or (local[0] if local else shutil.which("packwiz"))
         if not binary:

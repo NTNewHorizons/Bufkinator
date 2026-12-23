@@ -1,33 +1,16 @@
 """Command line. Without a command it opens the window."""
 import argparse
-import json
 import os
 from pathlib import Path
 import sys
 
-from . import __version__, ops, providers
+from . import __version__, config, ops, providers, selfupdate
 from .pack import SOURCES, Pack, PackError
 from .providers import ProviderError
+from .selfupdate import UpdateError
 
 
 # --------------------------------------------- which modpack to work on
-
-
-def config_file():
-    base = os.environ.get("APPDATA") if os.name == "nt" else os.environ.get("XDG_CONFIG_HOME")
-    return Path(base or Path.home() / ".config") / "bufkinator" / "config.json"
-
-
-def saved_pack():
-    try:
-        return json.loads(config_file().read_text(encoding="utf-8")).get("pack")
-    except (OSError, ValueError, AttributeError):
-        return None
-
-
-def save_pack(path):
-    config_file().parent.mkdir(parents=True, exist_ok=True)
-    config_file().write_text(json.dumps({"pack": str(path)}, indent=2) + "\n", encoding="utf-8")
 
 
 def locate_pack(explicit=None):
@@ -38,7 +21,7 @@ def locate_pack(explicit=None):
     for folder in (here, *here.parents):
         if (folder / "pack.toml").is_file() and (folder / SOURCES).is_file():
             return str(folder)
-    return saved_pack()
+    return config.load().get("pack")
 
 
 # --------------------------------------------------------------- helpers
@@ -64,7 +47,11 @@ def confirm(args, question):
         return
     if not sys.stdin.isatty():
         raise PackError("Nothing changed: pass --yes to confirm without a terminal")
-    if input(f"{question} [y/N] ").strip().lower() not in ("y", "yes"):
+    try:
+        answer = input(f"{question} [y/N] ")
+    except EOFError:
+        answer = ""
+    if answer.strip().lower() not in ("y", "yes"):
         raise PackError("Cancelled")
 
 
@@ -291,8 +278,26 @@ def cmd_refresh(args, pack, api):
 
 def cmd_pack(args, pack, api):
     if args.path:
-        save_pack(Pack(args.path).root)
-    print(locate_pack(args.pack) if not args.path else saved_pack())
+        config.save(pack=str(Pack(args.path).root))
+    print(config.load().get("pack") if args.path else locate_pack(args.pack))
+
+
+def cmd_self_update(args, pack, api):
+    if args.auto:
+        if args.auto == "on" and not selfupdate.can_install():
+            raise UpdateError(selfupdate.how_to_update())
+        config.save(auto_update=args.auto == "on")
+        print(f"Automatic updates are {args.auto}")
+        return 0
+    release = selfupdate.latest(api)
+    if not release:
+        print(f"Bufkinator {__version__} is up to date")
+        return 0
+    print(f"Bufkinator {release.label} is available, this is {__version__}\n{release.page}")
+    if args.check:
+        return 0
+    selfupdate.install(api, release)
+    print(f"Installed {release.label}")
 
 
 def cmd_gui(args, pack, api):
@@ -380,6 +385,10 @@ def build_parser():
 
     command("refresh", cmd_refresh, "Run a full `packwiz refresh` (also records changed config files)")
 
+    sub = command("self-update", cmd_self_update, "Update Bufkinator itself", False)
+    sub.add_argument("--check", action="store_true", help="only look for a new version")
+    sub.add_argument("--auto", choices=("on", "off"), help="update by itself whenever the window is opened")
+
     sub = command("pack", cmd_pack, "Show or save the modpack folder", False)
     sub.add_argument("path", nargs="?")
     return parser
@@ -400,7 +409,7 @@ def main(argv=None):
                 raise PackError("No modpack. Use --pack FOLDER, or save one with `bufkinator pack FOLDER`.")
             pack = Pack(folder)
         return args.function(args, pack, providers.Api()) or 0
-    except (PackError, ProviderError, OSError) as error:
+    except (PackError, ProviderError, UpdateError, OSError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

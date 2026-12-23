@@ -17,6 +17,8 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 ChangesEnvironment=yes
+; A running Bufkinator is moved aside instead, see PrepareToInstall.
+CloseApplications=no
 SourceDir=..
 OutputDir=dist
 OutputBaseFilename=Bufkinator-{#Version}-setup
@@ -34,6 +36,9 @@ Source: "dist\Bufkinator.exe"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{autoprograms}\Bufkinator"; Filename: "{app}\Bufkinator.exe"
 Name: "{autodesktop}\Bufkinator"; Filename: "{app}\Bufkinator.exe"; Tasks: desktop
+
+[UninstallDelete]
+Type: files; Name: "{app}\Bufkinator.exe.old"
 
 [Run]
 Filename: "{app}\Bufkinator.exe"; Description: "Start Bufkinator"; Flags: nowait postinstall skipifsilent
@@ -74,10 +79,43 @@ begin
     RegWriteExpandStringValue(HKEY_CURRENT_USER, EnvironmentKey, 'Path', New);
 end;
 
+{ Bufkinator updates itself while it runs. Windows does not let us overwrite a
+  running program, but it can be renamed. It deletes the old file on its next start. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Exe: String;
+begin
+  Result := '';
+  Exe := ExpandConstant('{app}\Bufkinator.exe');
+  if FileExists(Exe) then
+  begin
+    DeleteFile(Exe + '.old');
+    if not RenameFile(Exe, Exe + '.old') then
+      Result := 'Bufkinator is still running. Close it and try again.';
+  end;
+end;
+
+{ Put the old program back if the new one did not make it. }
+procedure DeinitializeSetup();
+var
+  Exe: String;
+begin
+  try
+    Exe := ExpandConstant('{app}\Bufkinator.exe');
+  except
+    Exit; { cancelled before there was a folder }
+  end;
+  if FileExists(Exe + '.old') and not FileExists(Exe) then
+    RenameFile(Exe + '.old', Exe);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
+  begin
     SetPath(WizardIsTaskSelected('path'));
+    DeleteFile(ExpandConstant('{app}\Bufkinator.exe.old'));
+  end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
