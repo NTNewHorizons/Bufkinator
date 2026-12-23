@@ -12,12 +12,6 @@ concurrency: # a new push makes the build of the previous one pointless
   cancel-in-progress: true
 
 jobs:
-  package:
-    name: ${{ matrix.system }}
-    strategy:
-      fail-fast: false # the systems do not wait for each other
-      matrix:
-        system: [windows, linux, macos]
+  packages:
+    name: Package
     uses: ./.github/workflows/package.yml
-    with:
-      system: ${{ matrix.system }}

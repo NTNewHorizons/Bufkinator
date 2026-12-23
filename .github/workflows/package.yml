@@ -1,34 +1,18 @@
 name: Package
 
-# Tests and builds Bufkinator for one system. Used by build.yml and release.yml.
+# Tests and builds Bufkinator, one job for each system. They do not wait for each
+# other. Used by build.yml and release.yml.
 on:
   workflow_call:
     inputs:
-      system:
-        description: windows, linux or macos
-        type: string
-        required: true
-
-permissions:
-  contents: read
+      release:
+        description: Add the files to the release of this version, instead of to the run
+        type: boolean
+        default: false
 
 jobs:
-  test:
-    if: inputs.system != 'macos'
-    runs-on: ${{ inputs.system == 'windows' && 'windows-latest' || 'ubuntu-latest' }}
-    strategy:
-      matrix:
-        python: ["3.11", "3.13"] # the oldest supported one, and the one in the packages
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ matrix.python }}
-      - run: python -m unittest
-
   windows:
-    if: inputs.system == 'windows'
-    needs: test
+    name: Windows
     runs-on: windows-latest
     defaults:
       run:
@@ -43,6 +27,9 @@ jobs:
         run: |
           $version = python -c "import bufkinator; print(bufkinator.__version__)"
           "VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: Test
+        run: python -m unittest
 
       - name: Install PyInstaller
         run: python -m pip install pyinstaller==6.22.3
@@ -80,24 +67,42 @@ jobs:
       - name: Name the portable exe
         run: Move-Item dist\Bufkinator.exe "dist\Bufkinator-$env:VERSION-portable.exe"
 
-      - uses: actions/upload-artifact@v7
+      - name: Add the files to the release
+        if: inputs.release
+        run: gh release upload "$VERSION" dist/*.exe --clobber
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Attach the files to this run
+        if: ${{ !inputs.release }}
+        uses: actions/upload-artifact@v7
         with:
           name: Bufkinator-windows
           path: dist/*.exe
           if-no-files-found: error
 
   linux:
-    if: inputs.system == 'linux'
-    needs: test
+    name: Linux
     runs-on: ubuntu-22.04 # an old one on purpose: the packages need its glibc or a newer one
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Test on the oldest supported Python
+        run: python -m unittest
+
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
 
       - name: Read the version
         run: echo "VERSION=$(python -c 'import bufkinator; print(bufkinator.__version__)')" >> "$GITHUB_ENV"
+
+      - name: Test
+        run: python -m unittest
 
       - name: Install PyInstaller and Tk
         run: |
@@ -124,14 +129,23 @@ jobs:
       - name: Leave only the packages
         run: rm dist/Bufkinator
 
-      - uses: actions/upload-artifact@v7
+      - name: Add the files to the release
+        if: inputs.release
+        run: gh release upload "$VERSION" dist/* --clobber
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Attach the files to this run
+        if: ${{ !inputs.release }}
+        uses: actions/upload-artifact@v7
         with:
           name: Bufkinator-linux
           path: dist/*
           if-no-files-found: error
 
-  macos: # GitHub has few of these machines, so this waits for one only once: it tests and builds
-    if: inputs.system == 'macos'
+  macos:
+    name: macOS
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -157,7 +171,16 @@ jobs:
       - name: Try the app from the .dmg
         run: bash packaging/macos/try.sh
 
-      - uses: actions/upload-artifact@v7
+      - name: Add the files to the release
+        if: inputs.release
+        run: gh release upload "$VERSION" dist/*.dmg --clobber
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Attach the files to this run
+        if: ${{ !inputs.release }}
+        uses: actions/upload-artifact@v7
         with:
           name: Bufkinator-macos
           path: dist/*.dmg

@@ -22,11 +22,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    outputs:
-      version: ${{ steps.create.outputs.version }}
     steps:
       - uses: actions/checkout@v7
-      - id: create
+      - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           PRERELEASE: ${{ inputs.prerelease }}
@@ -38,73 +36,12 @@ jobs:
           fi
           gh release create "$version" --target "$GITHUB_SHA" --title "Bufkinator $version" \
             --generate-notes --prerelease="$PRERELEASE"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  windows:
+  packages:
+    name: Package
     needs: create
-    uses: ./.github/workflows/package.yml
-    with:
-      system: windows
-
-  windows-files:
-    name: Add windows files
-    needs: [create, windows]
-    runs-on: ubuntu-latest
     permissions:
       contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: Bufkinator-windows
-          path: dist
-      - run: gh release upload "$VERSION" dist/* --clobber
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.create.outputs.version }}
-
-  linux:
-    needs: create
     uses: ./.github/workflows/package.yml
     with:
-      system: linux
-
-  linux-files:
-    name: Add linux files
-    needs: [create, linux]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: Bufkinator-linux
-          path: dist
-      - run: gh release upload "$VERSION" dist/* --clobber
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.create.outputs.version }}
-
-  macos:
-    needs: create
-    uses: ./.github/workflows/package.yml
-    with:
-      system: macos
-
-  macos-files:
-    name: Add macos files
-    needs: [create, macos]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: Bufkinator-macos
-          path: dist
-      - run: gh release upload "$VERSION" dist/* --clobber
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.create.outputs.version }}
+      release: true
