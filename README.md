@@ -6,6 +6,8 @@ Bufka2011 replacement minus the nerfs
 
 (haha gtnh i stole your quote!!1!)
 
+![Bufkinator with the NTNH modpack open](docs/screenshot.png)
+
 ## Install
 
 Download from [releases](https://github.com/NTNewHorizons/Bufkinator/releases):
