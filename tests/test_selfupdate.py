@@ -14,10 +14,11 @@ class Api:
 
     def __init__(self, tag="2.0.0", digest="sha256:abc"):
         self.tag, self.digest = tag, digest
+        self.names = [f"Bufkinator-{tag}-{end}" for end in ("setup.exe", "portable.exe", "x86_64.AppImage", "macos.dmg")]
+        self.names += [f"bufkinator_{tag}_amd64.deb", f"bufkinator-{tag}-1.x86_64.rpm"]
 
     def get(self, url):
-        names = ("setup.exe", "portable.exe", "x86_64.AppImage")
-        assets = [{"name": f"Bufkinator-{self.tag}-{n}", "browser_download_url": f"https://x/{n}", "digest": self.digest} for n in names]
+        assets = [{"name": name, "browser_download_url": f"https://x/{name}", "digest": self.digest} for name in self.names]
         return {"tag_name": self.tag, "published_at": "2026-01-01", "html_url": "https://x", "assets": assets}
 
     def download(self, version, destination):
@@ -44,10 +45,17 @@ class SelfUpdate(unittest.TestCase):
             self.assertEqual(bool(selfupdate.latest(Api(tag))), expected, tag)
 
     def test_picks_the_right_file(self):
-        for kind, name in (("setup", "setup.exe"), ("portable", "portable.exe"), ("appimage", "x86_64.AppImage"), ("package", "")):
+        for kind, end in selfupdate.ASSETS.items():
             with mock.patch.object(selfupdate, "kind", return_value=kind):
-                self.assertTrue(selfupdate.latest(Api()).filename.endswith(name))
-                self.assertEqual(selfupdate.can_install(), kind != "package")
+                self.assertTrue(selfupdate.latest(Api()).filename.endswith(end))
+                self.assertEqual(selfupdate.can_install(), kind not in ("package", "mac"))
+
+    def test_waits_for_the_file_of_this_system(self):
+        api = Api()
+        api.names = [name for name in api.names if name.endswith(".exe")]
+        for kind, expected in (("setup", True), ("portable", True), ("appimage", False), ("mac", False), ("package", False), ("source", True)):
+            with mock.patch.object(selfupdate, "kind", return_value=kind):
+                self.assertEqual(bool(selfupdate.latest(api)), expected, kind)
 
     def test_replaces_the_program(self):
         with mock.patch.object(selfupdate, "kind", return_value="portable"):

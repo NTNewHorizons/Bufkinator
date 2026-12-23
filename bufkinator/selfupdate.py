@@ -16,7 +16,12 @@ from .providers import GITHUB, NotFound, ProviderError, Version
 
 REPOSITORY = "NTNewHorizons/Bufkinator"
 PAGE = f"https://github.com/{REPOSITORY}/releases/latest"
-ASSETS = {"setup": "-setup.exe", "portable": "-portable.exe", "appimage": "-x86_64.AppImage"}
+# How the release file for each kind of copy ends.
+ASSETS = {
+    "setup": "-setup.exe", "portable": "-portable.exe", "appimage": "-x86_64.AppImage",
+    "package": "_amd64.deb", "mac": "-macos.dmg",
+}
+INSTALLABLE = ("setup", "portable", "appimage")
 UPDATED_FROM = "BUFKINATOR_UPDATED_FROM"  # set for the version that relaunch() starts
 _lock = threading.Lock()
 
@@ -46,7 +51,7 @@ def kind():
 
 
 def can_install():
-    return kind() in ASSETS
+    return kind() in INSTALLABLE
 
 
 def how_to_update():
@@ -66,7 +71,11 @@ def _numbers(version):
 
 
 def latest(api):
-    """The newest release if it is newer than this copy, else None. Pre-releases do not count."""
+    """The newest release if it is newer than this copy, else None. Pre-releases do not count.
+
+    Each system adds its files to a release when they are built, so a release
+    without a file for this copy does not count yet either.
+    """
     try:
         release = api.get(f"{GITHUB}/repos/{REPOSITORY}/releases/latest")
     except NotFound:
@@ -76,12 +85,12 @@ def latest(api):
         return None
     found = Version(tag, tag, release["published_at"], "release", "", "", page=release["html_url"])
     for asset in release["assets"]:
-        if kind() in ASSETS and asset["name"].endswith(ASSETS[kind()]):
+        if kind() != "source" and asset["name"].endswith(ASSETS[kind()]):
             found.filename, found.url = asset["name"], asset["browser_download_url"]
             algorithm, _, digest = (asset.get("digest") or "").partition(":")
             if algorithm == "sha256":
                 found.hashes = {algorithm: digest}
-    return found
+    return found if found.filename or kind() == "source" else None
 
 
 def install(api, release):

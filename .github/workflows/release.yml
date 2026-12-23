@@ -2,6 +2,9 @@ name: Release
 
 # Run by hand from the Actions tab. The version comes from bufkinator/__init__.py,
 # so raise it there first.
+#
+# The release is created right away. Then every system tests, builds and adds its
+# files on its own, so one that is slow or fails does not hold up the others.
 on:
   workflow_dispatch:
     inputs:
@@ -13,46 +16,95 @@ on:
 permissions:
   contents: read
 
-concurrency: release
-
 jobs:
-  version:
+  create:
+    name: Create release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     outputs:
-      version: ${{ steps.read.outputs.version }}
+      version: ${{ steps.create.outputs.version }}
     steps:
       - uses: actions/checkout@v7
-      - name: Read the version and make sure it is new
-        id: read
+      - id: create
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ inputs.prerelease }}
         run: |
           version="$(python3 -c 'import bufkinator; print(bufkinator.__version__)')"
           if [ -n "$(git ls-remote --tags origin "refs/tags/$version")" ]; then
             echo "::error::$version is already released. Raise __version__ in bufkinator/__init__.py first."
             exit 1
           fi
+          gh release create "$version" --target "$GITHUB_SHA" --title "Bufkinator $version" \
+            --generate-notes --prerelease="$PRERELEASE"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  build:
-    needs: version
-    uses: ./.github/workflows/build.yml
+  windows:
+    needs: create
+    uses: ./.github/workflows/package.yml
+    with:
+      system: windows
 
-  release:
-    needs: [version, build]
+  windows-files:
+    name: Add windows files
+    needs: [create, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: Bufkinator-*
-          merge-multiple: true
+          name: Bufkinator-windows
           path: dist
-      - name: Publish the release
+      - run: gh release upload "$VERSION" dist/* --clobber
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.version.outputs.version }}
-          PRERELEASE: ${{ inputs.prerelease }}
-        run: |
-          gh release create "$VERSION" dist/* --target "$GITHUB_SHA" --title "Bufkinator $VERSION" \
-            --generate-notes --prerelease="$PRERELEASE"
+          VERSION: ${{ needs.create.outputs.version }}
+
+  linux:
+    needs: create
+    uses: ./.github/workflows/package.yml
+    with:
+      system: linux
+
+  linux-files:
+    name: Add linux files
+    needs: [create, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: Bufkinator-linux
+          path: dist
+      - run: gh release upload "$VERSION" dist/* --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.create.outputs.version }}
+
+  macos:
+    needs: create
+    uses: ./.github/workflows/package.yml
+    with:
+      system: macos
+
+  macos-files:
+    name: Add macos files
+    needs: [create, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: Bufkinator-macos
+          path: dist
+      - run: gh release upload "$VERSION" dist/* --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.create.outputs.version }}
