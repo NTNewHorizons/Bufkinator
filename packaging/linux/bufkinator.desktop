@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Bufkinator
+Comment=Manage the mods of the NTNH modpack
+Exec=bufkinator
+Icon=bufkinator
+Terminal=false
+Categories=Development;
+StartupWMClass=Bufkinator

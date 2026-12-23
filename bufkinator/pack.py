@@ -38,6 +38,7 @@ CREDITS = "docs/mod-credits.md"
 AUDIT = "docs/pack-audit.md"
 CHANGELOG = "MOD_UPDATE_CHANGELOG.md"
 RAW_MODS = re.compile(r"^RAW_MODS = \((.*?)^\)", re.S | re.M)
+PREFIXES = {"ntnh": "NTNH_", "gtnh": "GTNH_"}  # as in dev/package-release.py
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -156,9 +157,12 @@ def source_entry(path, metafile, side, url, digest, update):
         entry.update({key: update["modrinth"][key] for key in ("mod-id", "version")})
     entry.update({"sha256": digest, "side": side, "metafile": metafile})
     if entry["source"] == "direct" and (release := parse_release_url(url)):
-        # dev/update-mods.py can only follow assets that have the tag in their name.
-        if split_asset(release[1], release[2]):
-            entry.update({"source": github_source(release[0]), "project": release[0]})
+        # Mods of the two teams always count as theirs: the CurseForge release
+        # puts NTNH_ or GTNH_ in front of their JARs, going by this field.
+        # Others count as direct if the version is not in the file name.
+        source = github_source(release[0])
+        if source in PREFIXES or split_asset(release[1], release[2]):
+            entry.update({"source": source, "project": release[0]})
     return entry
 
 
@@ -443,6 +447,8 @@ class Pack:
             self._add_row(CREDITS, [credit[key] for key in ("name", "author", "url", "license", "license_url")], 0)
             self._add_row(AUDIT, [mod.path, credit["name"], credit["license"]], 1)
         self.log(f"Added {mod.slug} ({mod.path})")
+        if mod.source in PREFIXES:
+            self.log(f"Listed as {mod.source}: {PREFIXES[mod.source]}{mod.filename} in the CurseForge release")
         return mod
 
     def replace_raw(self, mod, jar):
@@ -779,8 +785,8 @@ class Pack:
                 text = re.sub(r"(?m)^pin = .*\n", "", self.read(metafile))
                 write_text(self.file(metafile), re.sub(r"(?m)^(side = .*)$", r"\1\npin = true", text, count=1))
             fresh = source_entry(path, metafile, data.get("side", "both"), url, digest, data.get("update") or {})
-            wrong = [key for key in ("url", "sha256", "side") if entry.get(key) != fresh[key]]
-            if wrong and report(f"{metafile}: {', '.join(wrong)} differ from {SOURCES}", jar == digest):
+            wrong = [key for key in ("url", "sha256", "side", "source", "project") if entry.get(key) != fresh.get(key)]
+            if wrong and report(f"{metafile}: wrong {', '.join(wrong)} in {SOURCES}", jar == digest):
                 hold = {"hold": entry["hold"]} if "hold" in entry else {}
                 entry.clear()
                 entry.update({**fresh, **hold})

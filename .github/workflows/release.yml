@@ -44,7 +44,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: Bufkinator
+          pattern: Bufkinator-*
+          merge-multiple: true
           path: dist
       - name: Publish the release
         env:
@@ -53,5 +54,5 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
           PRERELEASE: ${{ inputs.prerelease }}
         run: |
-          gh release create "$VERSION" dist/*.exe --target "$GITHUB_SHA" --title "Bufkinator $VERSION" \
+          gh release create "$VERSION" dist/* --target "$GITHUB_SHA" --title "Bufkinator $VERSION" \
             --generate-notes --prerelease="$PRERELEASE"

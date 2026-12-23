@@ -67,7 +67,7 @@ def set_text(widget, value):
 
 class App(tk.Tk):
     def __init__(self, folder=None):
-        super().__init__()
+        super().__init__(className=TITLE)
         self.title(TITLE)
         self.api = providers.Api()
         self.pack_data = None
@@ -89,9 +89,14 @@ class App(tk.Tk):
 
     def _style(self):
         line = font.nametofont("TkDefaultFont").metrics("linespace")
-        ttk.Style(self).configure("Treeview", rowheight=line + 5)
+        style = ttk.Style(self)
+        if self.tk.call("tk", "windowingsystem") == "x11":
+            style.theme_use("clam")  # Linux has no system theme for Tk, and its default one looks dated
+            style.configure("TButton", padding=2)  # its buttons are tall enough to push others off small screens
+        style.configure("Treeview", rowheight=line + 5)
         self.unit = line / 15  # 1.0 at 100% display scaling
-        self.geometry(f"{self.px(1080)}x{self.px(680)}")
+        width, height = min(self.px(1080), self.winfo_screenwidth()), min(self.px(680), self.winfo_screenheight() - self.px(80))
+        self.geometry(f"{width}x{height}")
         self.minsize(self.px(760), self.px(480))
 
     def px(self, value):

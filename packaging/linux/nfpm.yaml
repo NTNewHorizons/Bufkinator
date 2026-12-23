@@ -1,0 +1,25 @@
+# nFPM: the .deb and .rpm packages. Paths are relative to the repository.
+name: bufkinator
+arch: amd64
+version: ${VERSION}
+maintainer: NTNewHorizons <noreply@github.com>
+homepage: https://github.com/NTNewHorizons/Bufkinator
+description: Manage the mods of the NTNH modpack from a window or the command line
+section: utils
+
+# PyInstaller bundles the rest. glibc is that of the system it was built on.
+overrides:
+  deb:
+    depends: ["libc6 (>= 2.35)", libxcb1, ca-certificates, fontconfig-config]
+  rpm:
+    depends: ["glibc >= 2.35", "libxcb.so.1()(64bit)", ca-certificates, "font(dejavusans)"]
+
+contents:
+  - src: dist/Bufkinator
+    dst: /usr/bin/bufkinator
+    file_info:
+      mode: 0755
+  - src: packaging/linux/bufkinator.desktop
+    dst: /usr/share/applications/bufkinator.desktop
+  - src: packaging/linux/bufkinator.png
+    dst: /usr/share/icons/hicolor/256x256/apps/bufkinator.png

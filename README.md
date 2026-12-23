@@ -12,8 +12,10 @@ Bufka2011 replacement minus the nerfs
 
 Download from [releases](https://github.com/NTNewHorizons/Bufkinator/releases):
 
-- `setup.exe` installs it and adds `bufkinator` to your terminal
-- `portable.exe` runs without installing
+- **Windows:** `setup.exe` installs it and adds `bufkinator` to your terminal, `portable.exe` runs without installing
+- **Debian, Ubuntu:** `sudo apt install ./bufkinator_*.deb`
+- **Fedora:** `sudo dnf install ./bufkinator-*.rpm`
+- **Other Linux:** make the `.AppImage` executable and run it
 
 Or run `Bufkinator.pyw` from source with Python 3.11+.
 
@@ -44,6 +46,6 @@ bufkinator check --fix            # find and repair mismatched files
 
 ## Development
 
-Run the tests with `python -m unittest`. Every push builds the exe files.
+Run the tests with `python -m unittest`. Every push builds the Windows and Linux packages.
 
 To release, raise the version in `bufkinator/__init__.py`, push, and run the **Release** workflow.

@@ -193,6 +193,24 @@ class PackTest(unittest.TestCase):
         self.assertEqual(self.pack.entries[-1]["source"], "direct")
         self.assertEqual(self.mod("odd").kind, "github")  # its versions can still be listed
 
+    def test_team_mods_are_listed_as_theirs(self):
+        for owner, name, expected in (
+            ("NTNewHorizons", "a-v1.jar", "ntnh"), ("GTNewHorizons", "b-v1.jar", "gtnh"), ("someone", "c-v1.jar", "github"),
+            ("ntnewhorizons", "odd.jar", "ntnh"), ("GTNewHorizons", "odd.jar", "gtnh"), ("someone", "odd.jar", "direct"),
+        ):
+            url = f"https://github.com/{owner}/x/releases/download/v1/{name}"
+            entry = source_entry("mods/x.jar", "mods/x.pw.toml", "both", url, "00", {})
+            self.assertEqual(entry["source"], expected, url)
+            self.assertEqual(entry.get("project"), None if expected == "direct" else f"{owner}/x")
+
+    def test_check_finds_wrong_team(self):
+        entries = json.loads(self.read(SOURCES))
+        entries[0]["source"] = "ntnh"
+        self.write(SOURCES, json.dumps(entries))
+        problems = Pack(self.root, self.logged.append).check(fix=True)
+        self.assertEqual([p.text for p in problems], [f"mods/alpha.pw.toml: wrong source in {SOURCES}"])
+        self.assertEqual(json.loads(self.read(SOURCES))[0]["source"], "gtnh")
+
     def test_raw_mods(self):
         self.pack.replace_raw(self.mod("secret"), self.jar("secret-2.0.jar"))
         self.assertEqual(self.pack.raw_paths(), ["mods/secret-2.0.jar"])
