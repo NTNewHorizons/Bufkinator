@@ -1,0 +1,81 @@
+name: Build
+
+on:
+  push:
+    branches: ["**"]
+  workflow_call: # used by release.yml
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.13"] # the oldest supported one, and the one in the exe
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest
+
+  build:
+    needs: test
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Read the version
+        run: |
+          $version = python -c "import bufkinator; print(bufkinator.__version__)"
+          "VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: Install PyInstaller
+        run: python -m pip install pyinstaller==6.22.3
+
+      - name: Build the portable exe
+        run: python -m PyInstaller packaging/bufkinator.spec
+
+      - name: Try the exe
+        run: |
+          $shown = dist\Bufkinator.exe --version
+          if ($shown -ne $env:VERSION) { throw "--version printed '$shown'" }
+          $window = Start-Process dist\Bufkinator.exe -PassThru
+          Start-Sleep 10
+          if ($window.HasExited) { throw "The window closed by itself, exit code $($window.ExitCode)" }
+          Stop-Process -Name Bufkinator
+
+      - name: Build the installer
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DVersion=$env:VERSION" packaging\installer.iss
+
+      - name: Try the installer
+        run: |
+          $folder = "$env:RUNNER_TEMP\Bufkinator"
+          $quiet = "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
+          function Get-UserPath { [Environment]::GetEnvironmentVariable("Path", "User") }
+          $setup = Start-Process "dist\Bufkinator-$env:VERSION-setup.exe" ($quiet + "/DIR=$folder", "/TASKS=path") -Wait -PassThru
+          if ($setup.ExitCode) { throw "Setup failed with $($setup.ExitCode)" }
+          if ((& "$folder\Bufkinator.exe" --version) -ne $env:VERSION) { throw "The installed exe does not run" }
+          if ("$(Get-UserPath)" -notlike "*$folder*") { throw "Not added to PATH" }
+          Start-Process "$folder\unins000.exe" $quiet -Wait
+          Start-Sleep 3
+          if ("$(Get-UserPath)" -like "*$folder*") { throw "Still in PATH after uninstalling" }
+          if (Test-Path "$folder\Bufkinator.exe") { throw "Still there after uninstalling" }
+
+      - name: Name the portable exe
+        run: Move-Item dist\Bufkinator.exe "dist\Bufkinator-$env:VERSION-portable.exe"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Bufkinator
+          path: dist/*.exe
+          if-no-files-found: error

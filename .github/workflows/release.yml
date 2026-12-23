@@ -1,0 +1,57 @@
+name: Release
+
+# Run by hand from the Actions tab. The version comes from bufkinator/__init__.py,
+# so raise it there first.
+on:
+  workflow_dispatch:
+    inputs:
+      prerelease:
+        description: Mark as a pre-release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency: release
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read the version and make sure it is new
+        id: read
+        run: |
+          version="$(python3 -c 'import bufkinator; print(bufkinator.__version__)')"
+          if [ -n "$(git ls-remote --tags origin "refs/tags/$version")" ]; then
+            echo "::error::$version is already released. Raise __version__ in bufkinator/__init__.py first."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    uses: ./.github/workflows/build.yml
+
+  release:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: Bufkinator
+          path: dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          gh release create "$VERSION" dist/*.exe --target "$GITHUB_SHA" --title "Bufkinator $VERSION" \
+            --generate-notes --prerelease="$PRERELEASE"

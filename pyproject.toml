@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bufkinator"
+description = "Manage the mods of a Packwiz modpack from a GUI or the command line"
+readme = "README.md"
+requires-python = ">=3.11"
+dynamic = ["version"]
+
+[project.scripts]
+bufkinator = "bufkinator.cli:main"
+
+[tool.setuptools]
+packages = ["bufkinator"]
+
+[tool.setuptools.dynamic]
+version = { attr = "bufkinator.__version__" }
