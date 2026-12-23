@@ -2,6 +2,10 @@
 
 A simple tool to add, update, downgrade and remove mods in the NTNH modpack. It has a window and a command line.
 
+Bufka2011 replacement minus the nerfs
+
+(haha gtnh i stole your quote!!1!)
+
 ## Install
 
 Download from [releases](https://github.com/NTNewHorizons/Bufkinator/releases):
