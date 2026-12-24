@@ -88,6 +88,7 @@ def apply_style(window, dark=False):
         style.map("TScrollbar", background=[("active", c["button_active"]), ("pressed", c["button_active"])])
         style.configure("TSeparator", background=c["border"])
         window.tk.call("option", "clear")
+        window.configure(background=c["bg"])
         for option, value in (
             ("background", c["field"]), ("foreground", c["fg"]), ("insertbackground", c["fg"]),
             ("selectbackground", c["select"]), ("selectforeground", "#ffffff"),
@@ -102,6 +103,7 @@ def apply_style(window, dark=False):
     else:
         style.theme_use(window.base_theme)
         window.tk.call("option", "clear")
+        window.configure(background="#d9d9d9" if x11 else "SystemWindow")
         if x11:
             style.theme_use("clam")  # Linux has no system theme for Tk, and its default one looks dated
             style.configure("TButton", padding=2)  # its buttons are tall enough to push others off small screens
@@ -216,9 +218,11 @@ class App(tk.Tk):
 
     def _paint_tk(self, widget):
         """Colour the plain Tk widgets (text boxes, menus) to match the ttk theme."""
+        light_bg = "#d9d9d9" if self.tk.call("tk", "windowingsystem") == "x11" else "SystemWindow"
         for child in widget.winfo_children():
             if isinstance(child, tk.Toplevel):
                 dark_titlebar(child, self.dark)
+                child.configure(background=DARK["bg"] if self.dark else light_bg)
             if isinstance(child, tk.Text):
                 self._paint_options(child, TEXT_OPTIONS)
             elif isinstance(child, tk.Menu):
@@ -757,6 +761,8 @@ class Dialog(tk.Toplevel):
         super().__init__(app)
         self.withdraw()
         self.app = app
+        light_bg = "#d9d9d9" if self.tk.call("tk", "windowingsystem") == "x11" else "SystemWindow"
+        self.configure(background=DARK["bg"] if app.dark else light_bg)
         self.title(title)
         self.transient(app)
         self.body = ttk.Frame(self, padding=10)
