@@ -1,4 +1,4 @@
-"""The window. Plain ttk widgets in the system theme, no custom colours."""
+"""The window. Plain ttk widgets in the system theme, or dark mode."""
 from pathlib import Path
 import os
 import queue
@@ -18,15 +18,78 @@ from .selfupdate import UpdateError
 
 TITLE = "Bufkinator"
 FILTERS = ("All mods", "Updates", "Held", "Client only", "Needs attention")
+DARK = {
+    "bg": "#1e1f22", "fg": "#e6e6e6", "muted": "#7a7d85", "field": "#2b2d31",
+    "button": "#2f3136", "button_active": "#3a3d42", "button_light": "#3d4046",
+    "button_dark": "#232529", "border": "#44474e", "select": "#2f5d8a",
+}
+TEXT_OPTIONS = ("background", "foreground", "insertbackground", "selectbackground", "selectforeground")
+MENU_OPTIONS = ("background", "foreground", "activebackground", "activeforeground", "disabledforeground")
 
 
-def apply_style(window):
+def apply_style(window, dark=False):
     """Set the theme up. Returns the display scaling, 1.0 at 100%."""
     line = font.nametofont("TkDefaultFont", window).metrics("linespace")
     style = ttk.Style(window)
-    if window.tk.call("tk", "windowingsystem") == "x11":
-        style.theme_use("clam")  # Linux has no system theme for Tk, and its default one looks dated
-        style.configure("TButton", padding=2)  # its buttons are tall enough to push others off small screens
+    if not hasattr(window, "base_theme"):
+        window.base_theme = style.theme_use()
+    x11 = window.tk.call("tk", "windowingsystem") == "x11"
+    if dark:
+        c = DARK
+        style.theme_use("clam")
+        style.configure(
+            ".", background=c["bg"], foreground=c["fg"], fieldbackground=c["field"], troughcolor=c["field"],
+            bordercolor=c["border"], lightcolor=c["bg"], darkcolor=c["bg"], selectbackground=c["select"],
+            selectforeground="#ffffff", insertcolor=c["fg"],
+        )
+        style.map(".", foreground=[("disabled", c["muted"])])
+        style.configure(
+            "TButton", padding=2, background=c["button"], foreground=c["fg"], bordercolor=c["border"],
+            lightcolor=c["button_light"], darkcolor=c["button_dark"],
+        )
+        style.map("TButton", background=[("disabled", c["bg"]), ("pressed", c["button_active"]), ("active", c["button_active"])],
+                  foreground=[("disabled", c["muted"])])
+        style.configure("TEntry", fieldbackground=c["field"], foreground=c["fg"], insertcolor=c["fg"],
+                        bordercolor=c["border"], lightcolor=c["field"], darkcolor=c["field"])
+        style.map("TEntry", fieldbackground=[("readonly", c["field"])], foreground=[("readonly", c["fg"])])
+        style.configure("TCombobox", fieldbackground=c["field"], background=c["button"], foreground=c["fg"],
+                        arrowcolor=c["fg"], bordercolor=c["border"], lightcolor=c["button_light"], darkcolor=c["button_dark"])
+        style.map("TCombobox", fieldbackground=[("readonly", c["field"])], foreground=[("readonly", c["fg"])],
+                  background=[("active", c["button_active"])], arrowcolor=[("disabled", c["muted"])])
+        style.configure("Treeview", background=c["field"], fieldbackground=c["field"], foreground=c["fg"],
+                        bordercolor=c["border"], lightcolor=c["field"], darkcolor=c["field"])
+        style.map("Treeview", background=[("selected", c["select"])], foreground=[("selected", "#ffffff")])
+        style.configure("Treeview.Heading", background=c["button"], foreground=c["fg"], bordercolor=c["border"],
+                        lightcolor=c["button_light"], darkcolor=c["button_dark"], relief="flat")
+        style.map("Treeview.Heading", background=[("active", c["button_active"])])
+        style.configure("TCheckbutton", background=c["bg"], foreground=c["fg"], indicatorbackground=c["field"],
+                        indicatorforeground=c["fg"], indicatorcolor=c["field"])
+        style.map("TCheckbutton", background=[("active", c["bg"])],
+                  indicatorbackground=[("selected", c["select"]), ("active", c["field"])])
+        style.configure("TProgressbar", background=c["select"], troughcolor=c["field"], bordercolor=c["border"],
+                        lightcolor=c["select"], darkcolor=c["select"])
+        style.configure("TScrollbar", background=c["button"], troughcolor=c["bg"], bordercolor=c["border"],
+                        arrowcolor=c["fg"], lightcolor=c["button_light"], darkcolor=c["button_dark"])
+        style.map("TScrollbar", background=[("active", c["button_active"]), ("pressed", c["button_active"])])
+        style.configure("TSeparator", background=c["border"])
+        window.tk.call("option", "clear")
+        for option, value in (
+            ("background", c["field"]), ("foreground", c["fg"]), ("insertbackground", c["fg"]),
+            ("selectbackground", c["select"]), ("selectforeground", "#ffffff"),
+        ):
+            window.option_add(f"*Text.{option}", value)
+            window.option_add(f"*TCombobox*Listbox.{option}", value)
+        for option, value in (
+            ("background", c["field"]), ("foreground", c["fg"]), ("activebackground", c["select"]),
+            ("activeforeground", "#ffffff"), ("disabledforeground", c["muted"]),
+        ):
+            window.option_add(f"*Menu.{option}", value)
+    else:
+        style.theme_use(window.base_theme)
+        window.tk.call("option", "clear")
+        if x11:
+            style.theme_use("clam")  # Linux has no system theme for Tk, and its default one looks dated
+            style.configure("TButton", padding=2)  # its buttons are tall enough to push others off small screens
     style.configure("Treeview", rowheight=line + 5)
     return line / 15
 
@@ -96,6 +159,7 @@ class App(tk.Tk):
         self.events = queue.Queue()
         self.release = None  # a newer Bufkinator, if there is one
         self.restart = False  # it was installed: start it after this window closed
+        self.dark = config.load().get("dark_mode") is True
         self._style()
         self._build()
         self.protocol("WM_DELETE_WINDOW", self.close)
@@ -115,13 +179,59 @@ class App(tk.Tk):
     # ------------------------------------------------------------ layout
 
     def _style(self):
-        self.unit = apply_style(self)
+        self.unit = apply_style(self, self.dark)
         width, height = min(self.px(1080), self.winfo_screenwidth()), min(self.px(680), self.winfo_screenheight() - self.px(80))
         self.geometry(f"{width}x{height}")
         self.minsize(self.px(760), self.px(480))
 
     def px(self, value):
         return round(value * self.unit)
+
+    def set_dark(self, dark):
+        self.dark = dark
+        self.unit = apply_style(self, dark)
+        self._paint_tk(self)
+        try:
+            config.save(dark_mode=dark)
+        except OSError as error:
+            self.log(f"! Could not save dark mode: {error}")
+
+    def _paint_tk(self, widget):
+        """Colour the plain Tk widgets (text boxes, menus) to match the ttk theme."""
+        for child in widget.winfo_children():
+            if isinstance(child, tk.Text):
+                self._paint_options(child, TEXT_OPTIONS)
+            elif isinstance(child, tk.Menu):
+                self._paint_options(child, MENU_OPTIONS)
+            else:
+                self._paint_tk(child)
+
+    def _paint_options(self, widget, options):
+        if self.tk.call("tk", "windowingsystem") == "x11":
+            defaults = {
+                "background": "#ffffff" if isinstance(widget, tk.Text) else "#d9d9d9",
+                "foreground": "black", "insertbackground": "black", "selectbackground": "#4c4c4c",
+                "selectforeground": "#ffffff", "activebackground": "#4c4c4c", "activeforeground": "#ffffff",
+                "disabledforeground": "gray50",
+            }
+        else:
+            defaults = {
+                "background": "SystemWindow" if isinstance(widget, tk.Text) else "SystemMenu",
+                "foreground": "SystemWindowText" if isinstance(widget, tk.Text) else "SystemMenuText",
+                "insertbackground": "SystemWindowText", "selectbackground": "SystemHighlight",
+                "selectforeground": "SystemHighlightText", "activebackground": "SystemHighlight",
+                "activeforeground": "SystemHighlightText", "disabledforeground": "SystemDisabledText",
+            }
+        if self.dark:
+            c = DARK
+            values = {
+                "background": c["field"], "foreground": c["fg"], "insertbackground": c["fg"],
+                "selectbackground": c["select"], "selectforeground": "#ffffff",
+                "activebackground": c["select"], "activeforeground": "#ffffff", "disabledforeground": c["muted"],
+            }
+            widget.configure(**{option: values[option] for option in options})
+        else:
+            widget.configure(**{option: defaults[option] for option in options})
 
     def _build(self):
         top = ttk.Frame(self, padding=(8, 8, 8, 4))
@@ -668,6 +778,8 @@ class AboutDialog(Dialog):
             self.body, text="Install updates automatically when Bufkinator starts", variable=self.automatic,
             command=self.save, state="normal" if selfupdate.can_install() else "disabled",
         ).pack(anchor="w")
+        self.dark_mode = tk.BooleanVar(value=app.dark)
+        ttk.Checkbutton(self.body, text="Dark mode", variable=self.dark_mode, command=self.toggle_dark).pack(anchor="w", pady=(6, 0))
         row = ttk.Frame(self.body)
         row.pack(side="bottom", fill="x", pady=(10, 0))
         ttk.Button(row, text="Close", command=self.destroy).pack(side="right")
@@ -675,7 +787,7 @@ class AboutDialog(Dialog):
         self.button = ttk.Button(row)
         self.button.pack(side="right")
         self.refresh()
-        self.show(440, 160)
+        self.show(440, 185)
 
     def refresh(self, checked=False):
         release = self.app.release
@@ -693,6 +805,9 @@ class AboutDialog(Dialog):
 
     def save(self):
         config.save(auto_update=self.automatic.get())
+
+    def toggle_dark(self):
+        self.app.set_dark(self.dark_mode.get())
 
     def start(self, text, label, work, done):
         def failed(error):
@@ -1082,7 +1197,7 @@ class StartWindow(tk.Tk):
         self.restart, self.release, self.messages = False, None, []
         self.installing, self.question = False, None
         self.results = queue.Queue()
-        self.unit = apply_style(self)
+        self.unit = apply_style(self, config.load().get("dark_mode") is True)
         self.body = ttk.Frame(self, padding=round(14 * self.unit))
         self.body.pack(fill="both", expand=True)
         self.text = ttk.Label(self.body, text="Checking for updates...", width=52)
