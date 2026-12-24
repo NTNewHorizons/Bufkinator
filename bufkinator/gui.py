@@ -19,12 +19,27 @@ from .selfupdate import UpdateError
 TITLE = "Bufkinator"
 FILTERS = ("All mods", "Updates", "Held", "Client only", "Needs attention")
 DARK = {
-    "bg": "#1e1f22", "fg": "#e6e6e6", "muted": "#7a7d85", "field": "#2b2d31",
+    "bg": "#1e1f22", "fg": "#e6e6e6", "muted": "#9a9ea8", "field": "#2b2d31",
     "button": "#2f3136", "button_active": "#3a3d42", "button_light": "#3d4046",
     "button_dark": "#232529", "border": "#44474e", "select": "#2f5d8a",
 }
 TEXT_OPTIONS = ("background", "foreground", "insertbackground", "selectbackground", "selectforeground")
 MENU_OPTIONS = ("background", "foreground", "activebackground", "activeforeground", "disabledforeground")
+
+
+def dark_titlebar(window, dark):
+    """Ask Windows to draw the title bar dark too."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        hwnd = ctypes.windll.user32.GetParent(window.winfo_id()) or window.winfo_id()
+        value = ctypes.c_int(1 if dark else 0)
+        for attribute in (20, 19):
+            if ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attribute, ctypes.byref(value), ctypes.sizeof(value)) == 0:
+                break
+    except (AttributeError, OSError, tk.TclError):
+        pass
 
 
 def apply_style(window, dark=False):
@@ -175,6 +190,7 @@ class App(tk.Tk):
         if not selfupdate.can_install():
             self._look_for_new_version()
         self.after(5000, selfupdate.clean_up)  # by then the version that was updated has quit
+        self.bind("<Map>", lambda _: dark_titlebar(self, self.dark), add="+")
 
     # ------------------------------------------------------------ layout
 
@@ -183,6 +199,7 @@ class App(tk.Tk):
         width, height = min(self.px(1080), self.winfo_screenwidth()), min(self.px(680), self.winfo_screenheight() - self.px(80))
         self.geometry(f"{width}x{height}")
         self.minsize(self.px(760), self.px(480))
+        dark_titlebar(self, self.dark)
 
     def px(self, value):
         return round(value * self.unit)
@@ -191,6 +208,7 @@ class App(tk.Tk):
         self.dark = dark
         self.unit = apply_style(self, dark)
         self._paint_tk(self)
+        dark_titlebar(self, dark)
         try:
             config.save(dark_mode=dark)
         except OSError as error:
@@ -199,6 +217,8 @@ class App(tk.Tk):
     def _paint_tk(self, widget):
         """Colour the plain Tk widgets (text boxes, menus) to match the ttk theme."""
         for child in widget.winfo_children():
+            if isinstance(child, tk.Toplevel):
+                dark_titlebar(child, self.dark)
             if isinstance(child, tk.Text):
                 self._paint_options(child, TEXT_OPTIONS)
             elif isinstance(child, tk.Menu):
@@ -742,6 +762,7 @@ class Dialog(tk.Toplevel):
         self.body = ttk.Frame(self, padding=10)
         self.body.pack(fill="both", expand=True)
         self.bind("<Escape>", lambda _: self.destroy())
+        self.bind("<Map>", lambda _: dark_titlebar(self, self.app.dark), add="+")
 
     def show(self, width, height, wait=False):
         width, height = self.app.px(width), self.app.px(height)
@@ -750,6 +771,7 @@ class Dialog(tk.Toplevel):
         self.geometry(f"{width}x{height}+{max(x, 0)}+{max(y, 0)}")
         self.minsize(width * 3 // 4, height * 3 // 4)
         self.deiconify()
+        dark_titlebar(self, self.app.dark)
         self.grab_set()
         if wait:
             self.wait_window()
@@ -1197,11 +1219,13 @@ class StartWindow(tk.Tk):
         self.restart, self.release, self.messages = False, None, []
         self.installing, self.question = False, None
         self.results = queue.Queue()
-        self.unit = apply_style(self, config.load().get("dark_mode") is True)
+        self.dark = config.load().get("dark_mode") is True
+        self.unit = apply_style(self, self.dark)
         self.body = ttk.Frame(self, padding=round(14 * self.unit))
         self.body.pack(fill="both", expand=True)
         self.text = ttk.Label(self.body, text="Checking for updates...", width=52)
         self.text.pack(anchor="w")
+        self.bind("<Map>", lambda _: dark_titlebar(self, self.dark), add="+")
         self.protocol("WM_DELETE_WINDOW", self.skip)
         self.after(700, self.appear)  # usually it is done before that
         self.patience = self.after(self.PATIENCE, self.destroy)
