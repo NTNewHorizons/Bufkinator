@@ -313,7 +313,8 @@ class App(tk.Tk):
 
         frame, self.tree = make_tree(upper, [
             ("mod", "Mod", self.px(190)), ("file", "Installed file", self.px(270)), ("latest", "Available", self.px(120)),
-            ("source", "Source", self.px(75)), ("side", "Side", self.px(50)), ("note", "Status", self.px(150)),
+            ("source", "Source", self.px(75)), ("side", "Side", self.px(50)), ("license", "License", self.px(140)),
+            ("note", "Status", self.px(150)),
         ], selectmode="extended")
         frame.pack(side="left", fill="both", expand=True)
         panes.add(upper, weight=4)
@@ -542,7 +543,9 @@ class App(tk.Tk):
             if not wanted or not any(text in value.lower() for value in (mod.slug, mod.filename, mod.source, mod.ref)):
                 continue
             latest = status.latest.label if status and status.latest else ""
-            row = self.tree.insert("", "end", values=(mod.slug, mod.filename, latest, mod.source, mod.side, self.note(mod)))
+            row = self.tree.insert(
+                "", "end", values=(mod.slug, mod.filename, latest, mod.source, mod.side, mod.license, self.note(mod))
+            )
             self.rows[row] = mod
             if mod.slug in selected:
                 self.tree.selection_add(row)

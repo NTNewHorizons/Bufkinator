@@ -53,6 +53,7 @@ class Mod:
     path: str  # of the JAR, relative to the pack
     source: str  # ntnh, gtnh, github, modrinth, curseforge, direct or raw
     side: str
+    license: str = ""
     metafile: str | None = None  # None for raw mods
     url: str = ""
     hold: str = ""
@@ -206,10 +207,32 @@ class Pack:
             self.entries = json.loads(self.read(SOURCES))
         except ValueError as error:
             raise PackError(f"Cannot read the modpack: {error}") from None
+        self.licenses = self._audit_licenses()
         self.mods = [self._mod(entry) for entry in self.entries]
         self.mods += [self._raw_mod(path) for path in self.raw_paths()]
         self._sort()
         self._stamp = self._stat()
+
+    def _audit_licenses(self):
+        licenses = {}
+        for line in self.read(AUDIT).splitlines():
+            cells = table_cells(line)
+            if not cells or len(cells) < 3:
+                continue
+            path, license = cells[0], cells[2]
+            licenses[path] = license
+            brand = file_brand(PurePosixPath(path).name)
+            if brand:
+                licenses.setdefault(f"brand:{brand.lower()}", license)
+        return licenses
+
+    def _license(self, path):
+        license = self.licenses.get(path)
+        if license is None:
+            brand = file_brand(PurePosixPath(path).name)
+            if brand:
+                license = self.licenses.get(f"brand:{brand.lower()}")
+        return license or ""
 
     def _stat(self):
         """Changes when another program (git, an editor, Packwiz) changes the mod list."""
@@ -259,7 +282,8 @@ class Pack:
         hold = entry.get("hold")
         return Mod(
             slug=PurePosixPath(entry["metafile"]).name.removesuffix(".pw.toml"), path=entry["path"],
-            source=entry["source"], side=data.get("side") or entry["side"], metafile=entry["metafile"], url=url,
+            source=entry["source"], side=data.get("side") or entry["side"], license=self._license(entry["path"]),
+            metafile=entry["metafile"], url=url,
             hold=(hold if isinstance(hold, str) else "held") if hold else "", problem=problem,
             kind=kind, ref=ref, version_id=version_id,
         )
@@ -268,7 +292,7 @@ class Pack:
         name = PurePosixPath(path).name
         return Mod(
             slug=slugify(file_brand(name) or PurePosixPath(name).stem), path=path, source="raw",
-            side="client" if self._client_patterns(path) else "both",
+            side="client" if self._client_patterns(path) else "both", license=self._license(path),
             problem="" if self.file(path).is_file() else "JAR missing",
         )
 
@@ -447,6 +471,8 @@ class Pack:
         if credit:
             self._add_row(CREDITS, [credit[key] for key in ("name", "author", "url", "license", "license_url")], 0)
             self._add_row(AUDIT, [mod.path, credit["name"], credit["license"]], 1)
+            self.licenses = self._audit_licenses()
+            mod.license = self._license(mod.path)
         self.log(f"Added {mod.slug} ({mod.path})")
         if mod.source in PREFIXES:
             self.log(f"Listed as {mod.source}: {PREFIXES[mod.source]}{mod.filename} in the CurseForge release")
@@ -501,6 +527,7 @@ class Pack:
         if mod.raw:
             self._drop_patterns(SERVER_IGNORE, mod.path, "!/")
         self._remove_rows(mod)
+        self.licenses = self._audit_licenses()
         self.log(f"Removed {mod.slug} ({mod.path})")
 
     def set_hold(self, mod, reason):

@@ -79,8 +79,8 @@ def pick_one(pack, name):
 def cmd_list(args, pack, api):
     mods = pick(pack, args.mods) if args.mods else pack.mods
     table(
-        [(m.slug, m.filename, m.source, m.side, "; ".join(filter(None, (m.problem, m.hold and f"held: {m.hold}")))) for m in mods],
-        ("MOD", "FILE", "SOURCE", "SIDE", "NOTE"),
+        [(m.slug, m.filename, m.source, m.side, m.license, "; ".join(filter(None, (m.problem, m.hold and f"held: {m.hold}")))) for m in mods],
+        ("MOD", "FILE", "SOURCE", "SIDE", "LICENSE", "NOTE"),
     )
 
 

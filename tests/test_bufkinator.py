@@ -146,6 +146,14 @@ class PackTest(unittest.TestCase):
     def assertConsistent(self):
         self.assertEqual([problem.text for problem in Pack(self.root).check()], [])
 
+    def test_license(self):
+        self.assertEqual(self.mod("alpha").license, "MIT")
+        mod = self.pack.add(release("Some/aaa", "aaa", "3"), self.jar("new"), "aaa", "both",
+                            {"name": "Aaa", "author": "me", "url": "", "license": "Apache-2.0", "license_url": ""})
+        self.assertEqual(mod.license, "Apache-2.0")
+        ops.remove(self.pack, [mod])
+        self.assertEqual(self.mod("alpha").license, "MIT")
+
     def test_index(self):
         index = tomllib.loads(self.read("index.toml"))["files"]
         self.assertEqual([file["file"] for file in index], ["config/a.cfg", "mods/alpha.pw.toml", "mods/beta.pw.toml", "scripts/z.zs"])
